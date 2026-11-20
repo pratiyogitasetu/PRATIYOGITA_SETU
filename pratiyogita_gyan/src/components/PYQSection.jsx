@@ -138,11 +138,15 @@ const PYQSection = () => {
   const [selectedSubject, setSelectedSubject] = useState('all')
   const [showImportantOnly, setShowImportantOnly] = useState(false) // Filter for important questions only
   const [examAnchorEl, setExamAnchorEl] = useState(null)
+  const [tierAnchorEl, setTierAnchorEl] = useState(null)
+  const [shiftAnchorEl, setShiftAnchorEl] = useState(null)
   const [subjectAnchorEl, setSubjectAnchorEl] = useState(null)
   const [dateAnchorEl, setDateAnchorEl] = useState(null)
   const [topicAnchorEl, setTopicAnchorEl] = useState(null)
   const [subtopicAnchorEl, setSubtopicAnchorEl] = useState(null)
   const [questionTypeAnchorEl, setQuestionTypeAnchorEl] = useState(null)
+  const [selectedTier, setSelectedTier] = useState('all')
+  const [selectedShift, setSelectedShift] = useState('all')
   const [selectedDate, setSelectedDate] = useState('all')
   const [selectedTopic, setSelectedTopic] = useState('all')
   const [selectedSubtopic, setSelectedSubtopic] = useState('all')
@@ -163,6 +167,8 @@ const PYQSection = () => {
   const pyqScrollContainerRef = useRef(null)
 
   const isExamMenuOpen = Boolean(examAnchorEl)
+  const isTierMenuOpen = Boolean(tierAnchorEl)
+  const isShiftMenuOpen = Boolean(shiftAnchorEl)
   const isSubjectMenuOpen = Boolean(subjectAnchorEl)
   const isDateMenuOpen = Boolean(dateAnchorEl)
   const isTopicMenuOpen = Boolean(topicAnchorEl)
@@ -319,16 +325,28 @@ const PYQSection = () => {
 
   // Load available exams and subjects from current search results only
   const [availableExams, setAvailableExams] = useState([])
+  const [availableTiers, setAvailableTiers] = useState([])
+  const [availableShifts, setAvailableShifts] = useState([])
   const [availableSubjects, setAvailableSubjects] = useState([])
   const [availableDates, setAvailableDates] = useState([])
   const [availableTopics, setAvailableTopics] = useState([])
   const [availableSubtopics, setAvailableSubtopics] = useState([])
   const [loadingFilters, setLoadingFilters] = useState(false)
 
-  // Dynamic exam, subject, date, topic, and subtopic lists from search results only
+  // Dynamic exam, tier, shift, subject, date, topic, and subtopic lists from search results only
   const exams = [
     { id: 'all', name: 'All Exams' },
     ...availableExams.map(exam => ({ id: exam.toLowerCase(), name: exam }))
+  ]
+
+  const tiers = [
+    { id: 'all', name: 'All Tiers' },
+    ...availableTiers.map(tier => ({ id: tier.toLowerCase(), name: tier }))
+  ]
+
+  const shifts = [
+    { id: 'all', name: 'All Shifts' },
+    ...availableShifts.map(shift => ({ id: shift.toLowerCase(), name: shift }))
   ]
 
   const subjects = [
@@ -337,7 +355,7 @@ const PYQSection = () => {
   ]
 
   const dates = [
-    { id: 'all', name: 'All Years' },
+    { id: 'all', name: 'All Dates/Years' },
     ...availableDates.map(date => ({ id: String(date).toLowerCase(), name: String(date) }))
   ]
 
@@ -351,9 +369,11 @@ const PYQSection = () => {
     ...availableSubtopics.map(subtopic => ({ id: subtopic.toLowerCase(), name: subtopic }))
   ]
 
-  // Extract unique exams, subjects, dates, topics, and subtopics from search results
+  // Extract unique exams, tiers, shifts, subjects, dates, topics, and subtopics from search results
   const extractFiltersFromResults = (questions) => {
     const uniqueExams = new Set()
+    const uniqueTiers = new Set()
+    const uniqueShifts = new Set()
     const uniqueSubjects = new Set()
     const uniqueDates = new Set()
     const uniqueTopics = new Set()
@@ -371,6 +391,18 @@ const PYQSection = () => {
         uniqueExams.add(examName.trim())
       }
 
+      // Extract tier / exam_term
+      const term = question.metadata?.exam_term || question.metadata?.term || question.exam_term || question.term || ''
+      if (term && term.trim()) {
+        uniqueTiers.add(term.trim())
+      }
+
+      // Extract shift
+      const shift = question.metadata?.shift || question.shift || ''
+      if (shift && shift.trim()) {
+        uniqueShifts.add(shift.trim())
+      }
+
       // Extract subject
       const subject = question.metadata?.subject || question.subject || ''
       if (subject && subject.trim()) {
@@ -378,8 +410,11 @@ const PYQSection = () => {
       }
 
       // Extract year/date
-      const year = question.metadata?.year || question.year || ''
-      if (year && String(year).trim()) {
+      const examDate = question.metadata?.exam_date || question.exam_date || ''
+      const year = question.metadata?.year || question.year || question.metadata?.exam_year || ''
+      if (examDate && String(examDate).trim()) {
+        uniqueDates.add(String(examDate).trim())
+      } else if (year && String(year).trim()) {
         uniqueDates.add(String(year).trim())
       }
 
@@ -398,6 +433,8 @@ const PYQSection = () => {
 
     return {
       exams: Array.from(uniqueExams).sort(),
+      tiers: Array.from(uniqueTiers).sort(),
+      shifts: Array.from(uniqueShifts).sort(),
       subjects: Array.from(uniqueSubjects).sort(),
       dates: Array.from(uniqueDates).sort(),
       topics: Array.from(uniqueTopics).sort(),
@@ -719,6 +756,20 @@ const PYQSection = () => {
       })
     }
 
+    if (selectedTier !== 'all') {
+      filtered = filtered.filter(q => {
+        const term = q.metadata?.exam_term || q.metadata?.term || q.exam_term || q.term || ''
+        return term.toLowerCase() === selectedTier.toLowerCase()
+      })
+    }
+
+    if (selectedShift !== 'all') {
+      filtered = filtered.filter(q => {
+        const shift = q.metadata?.shift || q.shift || ''
+        return shift.toLowerCase() === selectedShift.toLowerCase()
+      })
+    }
+
     if (selectedSubject !== 'all') {
       filtered = filtered.filter(q => {
         const subject = q.metadata?.subject || q.subject || ''
@@ -728,8 +779,12 @@ const PYQSection = () => {
 
     if (selectedDate !== 'all') {
       filtered = filtered.filter(q => {
-        const year = q.metadata?.year || q.year || ''
-        return String(year).toLowerCase() === selectedDate.toLowerCase()
+        const examDate = q.metadata?.exam_date || q.exam_date || ''
+        const year = q.metadata?.year || q.year || q.metadata?.exam_year || ''
+        return (
+          String(examDate).toLowerCase() === selectedDate.toLowerCase() ||
+          String(year).toLowerCase() === selectedDate.toLowerCase()
+        )
       })
     }
 
@@ -799,8 +854,10 @@ const PYQSection = () => {
     const targetQuestions = openPanelsQuestions.length > 0 ? openPanelsQuestions : searchResults
     if (targetQuestions.length > 0) {
       setLoadingFilters(true)
-      const { exams, subjects, dates, topics, subtopics } = extractFiltersFromResults(targetQuestions)
+      const { exams, tiers, shifts, subjects, dates, topics, subtopics } = extractFiltersFromResults(targetQuestions)
       setAvailableExams(exams)
+      setAvailableTiers(tiers)
+      setAvailableShifts(shifts)
       setAvailableSubjects(subjects)
       setAvailableDates(dates)
       setAvailableTopics(topics)
@@ -808,6 +865,8 @@ const PYQSection = () => {
       setLoadingFilters(false)
     } else {
       setAvailableExams([])
+      setAvailableTiers([])
+      setAvailableShifts([])
       setAvailableSubjects([])
       setAvailableDates([])
       setAvailableTopics([])
@@ -821,7 +880,7 @@ const PYQSection = () => {
     const targetQuestions = openPanelsQuestions.length > 0 ? openPanelsQuestions : searchResults
     const filtered = applyFiltersToQuestions(targetQuestions)
     setFilteredQuestions(filtered)
-  }, [openPanelsQuestions, searchResults, selectedExam, selectedSubject, selectedDate, selectedTopic, selectedSubtopic, selectedQuestionType, showImportantOnly, importantQuestions])
+  }, [openPanelsQuestions, searchResults, selectedExam, selectedTier, selectedShift, selectedSubject, selectedDate, selectedTopic, selectedSubtopic, selectedQuestionType, showImportantOnly, importantQuestions])
 
   // Function to refresh questions
   const refreshQuestions = () => {
@@ -1233,47 +1292,116 @@ const PYQSection = () => {
       >
         <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
           {/* Toggle Button and Header - Hidden on mobile until results are loaded */}
+          {/* Top Bar with PYQs Title and Progress Chips (Shifted ABOVE) */}
           {(!isMobile || searchResults.length > 0) && (
           <Box 
             sx={{ 
-              p: '6px 10px', 
+              px: { xs: 1.5, sm: 2 },
+              py: '7px', 
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'space-between', 
-              gap: 1, 
+              gap: 1.5, 
               backgroundColor: '#ffffff',
               borderBottom: '1px solid #e5e7eb',
               minWidth: 0
             }}
           >
-            {/* Left: Title + Filter Buttons All in One Horizontal Line */}
-            <Box 
-              sx={{ 
-                display: 'flex', 
-                alignItems: 'center', 
-                gap: 0.8, 
-                overflowX: 'auto', 
-                whiteSpace: 'nowrap', 
-                flex: 1, 
-                minWidth: 0,
-                py: 0.25,
+            {/* Left: Title + Count Badge + Progress Chips */}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+              {/* Title & Count Badge */}
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexShrink: 0 }}>
+                <Typography variant="caption" sx={{ fontWeight: 800, color: '#111827', fontSize: '0.85rem', letterSpacing: '0.02em' }}>
+                  PYQs
+                </Typography>
+                <Chip
+                  size="small"
+                  label={filteredQuestions.length}
+                  sx={{
+                    height: 20,
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    backgroundColor: 'rgba(228,87,46,0.12)',
+                    color: '#E4572E'
+                  }}
+                />
+              </Box>
+
+              {/* Progress Chips Shifted Above */}
+              {filteredQuestions.length > 0 && (
+                <>
+                  <Divider orientation="vertical" flexItem sx={{ height: 16, my: 'auto', borderColor: '#e5e7eb' }} />
+                  <Stack direction="row" spacing={0.6} alignItems="center" sx={{ flexWrap: 'wrap' }}>
+                    <Typography variant="caption" sx={{ fontWeight: 700, color: '#4b5563', fontSize: '0.72rem' }}>
+                      Progress:
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={`${progressStats.correct} Correct`}
+                      sx={{ 
+                        backgroundColor: 'rgba(34,197,94,0.12)', 
+                        color: '#15803d', 
+                        fontSize: '0.68rem', 
+                        fontWeight: 700,
+                        height: 20,
+                        border: '1px solid rgba(34,197,94,0.25)'
+                      }}
+                    />
+                    <Chip
+                      size="small"
+                      label={`${progressStats.wrong} Wrong`}
+                      sx={{ 
+                        backgroundColor: 'rgba(239,68,68,0.12)', 
+                        color: '#b91c1c', 
+                        fontSize: '0.68rem', 
+                        fontWeight: 700,
+                        height: 20,
+                        border: '1px solid rgba(239,68,68,0.25)'
+                      }}
+                    />
+                    <Chip
+                      size="small"
+                      label={`${progressStats.answered}/${currentQuestions.length} Answered`}
+                      sx={{ 
+                        backgroundColor: '#f3f4f6', 
+                        color: '#1f2937', 
+                        fontSize: '0.68rem', 
+                        fontWeight: 700,
+                        height: 20,
+                        border: '1px solid #e5e7eb'
+                      }}
+                    />
+                  </Stack>
+                </>
+              )}
+            </Box>
+
+            {/* Toggle chat panel button on right side of PYQ header */}
+            {!isMobile && !pyqVisible && (
+              <IconButton onClick={togglePyq} size="small" title="Show Chat Panel" sx={{ color: '#000000', flexShrink: 0 }}>
+                <MessageSquare className="w-4 h-4" />
+              </IconButton>
+            )}
+          </Box>
+          )}
+
+          {/* Secondary Row: All 7, 8 Dropdown Filters Shifted BELOW */}
+          {!loadingFilters && searchResults.length > 0 && (
+            <Box
+              sx={{
+                px: { xs: 1.5, sm: 2 },
+                py: '6px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.8,
+                overflowX: 'auto',
+                whiteSpace: 'nowrap',
+                backgroundColor: '#f9fafb',
+                borderBottom: '1px solid #e5e7eb',
                 scrollbarWidth: 'none',
                 '&::-webkit-scrollbar': { display: 'none' }
               }}
             >
-              {/* Title & Count Badge */}
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, flexShrink: 0, mr: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 800, color: '#111827', fontSize: '0.82rem', letterSpacing: '0.02em' }}>
-                  PYQs
-                </Typography>
-                <Typography variant="caption" sx={{ color: '#6b7280', fontSize: '0.72rem', fontWeight: 600 }}>
-                  ({filteredQuestions.length})
-                </Typography>
-              </Box>
-
-              {/* Filters in Single Horizontal Row: All Exams -> All Subjects -> Select Date -> Select Topic -> Starred Filter -> Select All */}
-              {!loadingFilters && searchResults.length > 0 && (
-                <>
                   {/* 1. Exam Filter */}
                   <Button
                     size="small"
@@ -1332,6 +1460,130 @@ const PYQSection = () => {
                       </MenuItem>
                     ))}
                   </Menu>
+
+                  {/* Tier Filter (Auto-hidden if no tier exists) */}
+                  {availableTiers.length > 0 && (
+                    <>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        onClick={(event) => setTierAnchorEl(event.currentTarget)}
+                        endIcon={<ChevronDown className="w-3 h-3 text-white" />}
+                        sx={{
+                          backgroundColor: 'primary.main',
+                          color: 'primary.contrastText',
+                          fontSize: '0.68rem',
+                          fontWeight: 600,
+                          px: 1.1,
+                          py: 0.25,
+                          minHeight: 22,
+                          height: 22,
+                          borderRadius: 999,
+                          textTransform: 'none',
+                          flexShrink: 0,
+                          boxShadow: 'none',
+                          '&:hover': { backgroundColor: 'primary.dark', boxShadow: 'none' }
+                        }}
+                      >
+                        {tiers.find(t => t.id === selectedTier)?.name || 'All Tiers'}
+                      </Button>
+                      <Menu
+                        anchorEl={tierAnchorEl}
+                        open={isTierMenuOpen}
+                        onClose={() => setTierAnchorEl(null)}
+                        MenuListProps={{ dense: true }}
+                        PaperProps={{
+                          sx: {
+                            backgroundColor: '#ffffff',
+                            color: '#111827',
+                            border: '1px solid #e5e7eb',
+                            borderRadius: 2.5,
+                            boxShadow: '0 8px 24px rgba(0,0,0,0.1)'
+                          }
+                        }}
+                      >
+                        {tiers.map((tier) => (
+                          <MenuItem
+                            key={tier.id}
+                            selected={selectedTier === tier.id}
+                            onClick={() => {
+                              setSelectedTier(tier.id)
+                              setTierAnchorEl(null)
+                            }}
+                            sx={{
+                              fontSize: '0.72rem',
+                              '&:hover': { backgroundColor: '#f3f4f6' },
+                              '&.Mui-selected': { backgroundColor: 'rgba(228,87,46,0.12)', color: '#E4572E', fontWeight: 700 }
+                            }}
+                          >
+                            {tier.name}
+                          </MenuItem>
+                        ))}
+                      </Menu>
+                    </>
+                  )}
+
+                  {/* Shift Filter (Auto-hidden if no shift exists) */}
+                  {availableShifts.length > 0 && (
+                    <>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        onClick={(event) => setShiftAnchorEl(event.currentTarget)}
+                        endIcon={<ChevronDown className="w-3 h-3 text-white" />}
+                        sx={{
+                          backgroundColor: 'primary.main',
+                          color: 'primary.contrastText',
+                          fontSize: '0.68rem',
+                          fontWeight: 600,
+                          px: 1.1,
+                          py: 0.25,
+                          minHeight: 22,
+                          height: 22,
+                          borderRadius: 999,
+                          textTransform: 'none',
+                          flexShrink: 0,
+                          boxShadow: 'none',
+                          '&:hover': { backgroundColor: 'primary.dark', boxShadow: 'none' }
+                        }}
+                      >
+                        {shifts.find(s => s.id === selectedShift)?.name || 'All Shifts'}
+                      </Button>
+                      <Menu
+                        anchorEl={shiftAnchorEl}
+                        open={isShiftMenuOpen}
+                        onClose={() => setShiftAnchorEl(null)}
+                        MenuListProps={{ dense: true }}
+                        PaperProps={{
+                          sx: {
+                            backgroundColor: '#ffffff',
+                            color: '#111827',
+                            border: '1px solid #e5e7eb',
+                            borderRadius: 2.5,
+                            boxShadow: '0 8px 24px rgba(0,0,0,0.1)'
+                          }
+                        }}
+                      >
+                        {shifts.map((shift) => (
+                          <MenuItem
+                            key={shift.id}
+                            selected={selectedShift === shift.id}
+                            onClick={() => {
+                              setSelectedShift(shift.id)
+                              setShiftAnchorEl(null)
+                            }}
+                            sx={{
+                              fontSize: '0.72rem',
+                              '&:hover': { backgroundColor: '#f3f4f6' },
+                              '&.Mui-selected': { backgroundColor: 'rgba(228,87,46,0.12)', color: '#E4572E', fontWeight: 700 }
+                            }}
+                          >
+                            {shift.name}
+                          </MenuItem>
+                        ))}
+                      </Menu>
+                    </>
+                  )}
 
                   {/* 2. Subject Filter */}
                   <Button
@@ -1693,56 +1945,11 @@ const PYQSection = () => {
                       {currentStarredCount > 0 ? 'Clear Stars' : 'Star All'}
                     </Button>
                   )}
-                </>
-              )}
             </Box>
-
-            {/* Toggle chat panel button on right side of PYQ header */}
-            {!isMobile && !pyqVisible && (
-              <IconButton onClick={togglePyq} size="small" title="Show Chat Panel" sx={{ color: '#000000', flexShrink: 0 }}>
-                <MessageSquare className="w-4 h-4" />
-              </IconButton>
-            )}
-          </Box>
           )}
 
             {/* Content Area */}
             <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', m: 0, minHeight: 0, backgroundColor: '#ffffff' }}>
-              {/* Sticky Header - Always rendered when questions exist */}
-              {filteredQuestions.length > 0 && (
-                <Box
-                  sx={{
-                    position: 'sticky',
-                    top: 0,
-                    zIndex: 10,
-                    backgroundColor: '#ffffff',
-                    borderBottom: '1px solid #e5e7eb',
-                    p: 0.75
-                  }}
-                >
-                  {/* Progress */}
-                  <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexWrap: 'wrap' }}>
-                    <Typography variant="caption" sx={{ fontWeight: 600, color: '#000000' }}>
-                      Progress:
-                    </Typography>
-                    <Chip
-                      size="small"
-                      label={`${progressStats.correct} Correct`}
-                      sx={{ backgroundColor: 'rgba(34,197,94,0.15)', color: '#16a34a', fontSize: '0.7rem', fontWeight: 600 }}
-                    />
-                    <Chip
-                      size="small"
-                      label={`${progressStats.wrong} Wrong`}
-                      sx={{ backgroundColor: 'rgba(239,68,68,0.15)', color: '#dc2626', fontSize: '0.7rem', fontWeight: 600 }}
-                    />
-                    <Chip
-                      size="small"
-                      label={`${progressStats.answered}/${currentQuestions.length} Answered`}
-                      sx={{ backgroundColor: 'rgba(0,0,0,0.06)', color: '#000000', fontSize: '0.7rem', fontWeight: 600 }}
-                    />
-                  </Stack>
-                </Box>
-              )}
 
               {/* Scrollable Content */}
               <Box ref={pyqScrollContainerRef} className="pyq-content" sx={{ flex: 1, overflowY: 'auto', p: 1, minHeight: 0, pb: { xs: 24, sm: 20, md: 16 } }}>
@@ -2546,6 +2753,12 @@ const PYQSection = () => {
                                               )}
                                               {(question.term || question.metadata?.term || question.metadata?.exam_term) && (
                                                 <Chip size="small" label={question.term || question.metadata?.term || question.metadata?.exam_term} sx={{ backgroundColor: '#ede9fe', color: '#5b21b6', fontSize: '0.65rem' }} />
+                                              )}
+                                              {(question.exam_date || question.metadata?.exam_date) && (
+                                                <Chip size="small" label={question.exam_date || question.metadata?.exam_date} sx={{ backgroundColor: '#ecfdf5', color: '#047857', fontSize: '0.65rem' }} />
+                                              )}
+                                              {(question.shift || question.metadata?.shift) && (
+                                                <Chip size="small" label={`${question.shift || question.metadata?.shift}${question.shift_timing || question.metadata?.shift_timing ? ` (${question.shift_timing || question.metadata?.shift_timing})` : ''}`} sx={{ backgroundColor: '#e0f2fe', color: '#0369a1', fontSize: '0.65rem' }} />
                                               )}
                                               {(question.subject || question.metadata?.subject) && (
                                                 <Chip size="small" label={question.subject || question.metadata?.subject} sx={{ backgroundColor: '#ffedd5', color: '#9a3412', fontSize: '0.65rem' }} />

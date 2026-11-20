@@ -13,9 +13,56 @@ if hasattr(sys.stderr, 'reconfigure'):
 backend_dir = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(backend_dir, '.env'), override=True)
 
+import httpx
 from pinecone import Pinecone
-sys.path.append(os.path.join(backend_dir, 'DATA'))
-from train_pyq import NvidiaTrainEmbedder
+
+class NvidiaTrainEmbedder:
+    API_URL = "https://integrate.api.nvidia.com/v1/embeddings"
+    MAX_RETRIES = 3
+
+    def __init__(self, api_key: str, model: str = "nvidia/nemotron-3-embed-1b", target_dim: int = 768):
+        self.api_key = api_key
+        self.model = model
+        self.target_dim = target_dim
+
+    @staticmethod
+    def _l2_normalize(vec):
+        norm = math.sqrt(sum(v * v for v in vec))
+        return vec if norm == 0 else [v / norm for v in vec]
+
+    def _slice_and_normalize(self, full_vec):
+        return self._l2_normalize(full_vec[:self.target_dim])
+
+    def encode_batch(self, texts, input_type="passage"):
+        if isinstance(texts, str):
+            texts = [texts]
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "input": texts,
+            "model": self.model,
+            "input_type": input_type,
+        }
+        last_err = None
+        for attempt in range(self.MAX_RETRIES):
+            try:
+                with httpx.Client(timeout=45.0) as client:
+                    resp = client.post(self.API_URL, headers=headers, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                embeddings = [item["embedding"] for item in data["data"]]
+                if self.target_dim < 2048:
+                    embeddings = [self._slice_and_normalize(vec) for vec in embeddings]
+                else:
+                    embeddings = [list(map(float, vec)) for vec in embeddings]
+                return embeddings
+            except Exception as e:
+                last_err = e
+                time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"Failed to generate NVIDIA embeddings: {last_err}")
+
 
 INDEX_NAMESPACE_MAP = {
     "pyq1": ["DEFENCE_EXAMS", "CIVIL_SERVICES_EXAMS", "POLICE_EXAMS"],
@@ -42,21 +89,19 @@ def preprocess_question(q):
 
 def flatten_pyq_json(raw_data):
     questions = []
-    if isinstance(raw_data, dict):
-        for cat_k, exams in raw_data.items():
-            if isinstance(exams, dict):
-                for ex_name, years in exams.items():
-                    if isinstance(years, dict):
-                        for yr_key, q_list in years.items():
-                            if isinstance(q_list, list):
-                                for q in q_list:
-                                    if isinstance(q, dict) and 'question' in q:
-                                        questions.append(q)
-    elif isinstance(raw_data, list):
-        for q in raw_data:
-            if isinstance(q, dict) and 'question' in q:
-                questions.append(q)
+    def _extract(node):
+        if isinstance(node, list):
+            for item in node:
+                if isinstance(item, dict) and 'question' in item:
+                    questions.append(item)
+                elif isinstance(item, (dict, list)):
+                    _extract(item)
+        elif isinstance(node, dict):
+            for val in node.values():
+                _extract(val)
+    _extract(raw_data)
     return questions
+
 
 def upload_namespace(pc, embedder, index_name, namespace, pyq_dir):
     json_path = os.path.join(pyq_dir, f"{namespace}.json")
@@ -126,6 +171,10 @@ def upload_namespace(pc, embedder, index_name, namespace, pyq_dir):
                 'exam_name': q.get('exam_name', ''),
                 'exam_year': str(q.get('exam_year', '')),
                 'exam_term': str(q.get('exam_term', '')),
+                'exam_date': str(q.get('exam_date', '')),
+                'shift': str(q.get('shift', '')),
+                'shift_timing': str(q.get('shift_timing', '')),
+                'paper_name': str(q.get('paper_name', '')),
                 'subject': q.get('subject', ''),
                 'topic': q.get('topic', ''),
                 'explanation': q.get('explanation', ''),
@@ -161,16 +210,27 @@ def main():
     embedder = NvidiaTrainEmbedder(nv_key, model="nvidia/nemotron-3-embed-1b", target_dim=768)
     pyq_dir = os.path.join(backend_dir, 'DATA', 'pyq')
 
-    print("🚀 Starting Fast Pinecone Upload (Batch 96)...")
-    overall_start = time.time()
+    target_ns = sys.argv[1].strip() if len(sys.argv) > 1 else None
 
-    for index_name, namespaces in INDEX_NAMESPACE_MAP.items():
-        for ns in namespaces:
-            upload_namespace(pc, embedder, index_name, ns, pyq_dir)
-
-    print("\n" + "=" * 60)
-    print(f"🎉 ALL 12 NAMESPACES UPLOADED TO PINECONE SUCCESSFULLY in {time.time()-overall_start:.1f}s!")
-    print("=" * 60)
+    if target_ns:
+        print(f"🚀 Starting Pinecone Upload for namespace: '{target_ns}'...")
+        found = False
+        for index_name, namespaces in INDEX_NAMESPACE_MAP.items():
+            if target_ns in namespaces:
+                upload_namespace(pc, embedder, index_name, target_ns, pyq_dir)
+                found = True
+                break
+        if not found:
+            print(f"⚠️ Namespace '{target_ns}' not found in INDEX_NAMESPACE_MAP!")
+    else:
+        print("🚀 Starting Fast Pinecone Upload for ALL namespaces...")
+        overall_start = time.time()
+        for index_name, namespaces in INDEX_NAMESPACE_MAP.items():
+            for ns in namespaces:
+                upload_namespace(pc, embedder, index_name, ns, pyq_dir)
+        print("\n" + "=" * 60)
+        print(f"🎉 ALL 12 NAMESPACES UPLOADED TO PINECONE SUCCESSFULLY in {time.time()-overall_start:.1f}s!")
+        print("=" * 60)
 
 if __name__ == '__main__':
     main()

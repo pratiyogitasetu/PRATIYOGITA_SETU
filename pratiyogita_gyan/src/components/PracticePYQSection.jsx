@@ -947,6 +947,21 @@ const PracticePYQSection = () => {
                         <span className="px-1.5 py-0.5 text-[10px] font-bold bg-orange-100 text-[#E4572E] rounded">
                           {currentQuestion.exam_name || selectedExamObj?.exam_id}
                         </span>
+                        {currentQuestion.term && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold bg-purple-100 text-purple-700 rounded border border-purple-200">
+                            {currentQuestion.term}
+                          </span>
+                        )}
+                        {currentQuestion.shift && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-medium bg-blue-100 text-blue-700 rounded border border-blue-200">
+                            {currentQuestion.shift} {currentQuestion.shift_timing ? `(${currentQuestion.shift_timing})` : ''}
+                          </span>
+                        )}
+                        {currentQuestion.exam_date && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-medium bg-emerald-100 text-emerald-700 rounded border border-emerald-200">
+                            {currentQuestion.exam_date}
+                          </span>
+                        )}
                         {currentQuestion.subject && (
                           <span className="px-1.5 py-0.5 text-[10px] font-medium bg-gray-100 text-gray-700 rounded">
                             {currentQuestion.subject}

@@ -1,5 +1,6 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported } from 'firebase/analytics';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator } from 'firebase/firestore';
 
@@ -34,10 +35,20 @@ if (import.meta.env.PROD) {
 let app;
 let auth;
 let db;
+let analytics = null;
 
 try {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
+
+  // Initialize Analytics if supported in the current environment
+  if (typeof window !== 'undefined') {
+    isSupported().then((supported) => {
+      if (supported) {
+        analytics = getAnalytics(app);
+      }
+    }).catch(() => {});
+  }
   
   // Use modern bounded local cache (5MB limit) instead of deprecated unbounded IndexedDB
   db = initializeFirestore(app, {
@@ -63,5 +74,5 @@ if (import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATOR === 'true'
   console.log('🔧 Connected to Firebase emulators');
 }
 
-export { auth, db };
+export { auth, db, analytics };
 export default app;

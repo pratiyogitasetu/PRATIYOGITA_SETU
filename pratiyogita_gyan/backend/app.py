@@ -21,18 +21,24 @@ import re
 import glob
 from groq import Groq
 from pinecone import Pinecone
+# Optional ML dependencies for local embeddings (loaded dynamically if installed)
+SentenceTransformer = None
 try:
-    from sentence_transformers import SentenceTransformer
+    SentenceTransformer = getattr(__import__("sentence_transformers", fromlist=["SentenceTransformer"]), "SentenceTransformer", None)
 except Exception:
     SentenceTransformer = None
 
+TextEmbedding = None
 try:
-    from fastembed import TextEmbedding
+    TextEmbedding = getattr(__import__("fastembed", fromlist=["TextEmbedding"]), "TextEmbedding", None)
 except Exception:
     TextEmbedding = None
+
 import httpx
+
+InferenceClient = None
 try:
-    from huggingface_hub import InferenceClient
+    InferenceClient = getattr(__import__("huggingface_hub", fromlist=["InferenceClient"]), "InferenceClient", None)
 except Exception:
     InferenceClient = None
 try:
@@ -337,7 +343,7 @@ def load_api_keys():
     return openai_api_key, groq_api_key, pine_api_key
 
 try:
-    import torch
+    torch = __import__("torch")
 except Exception:
     torch = None
 import inspect
@@ -355,21 +361,18 @@ if torch is not None:
 def create_sentence_transformer(model_name: str, device: str = "cpu"):
     """Create SentenceTransformer with backward-compatible kwargs."""
     if SentenceTransformer is None:
-        error_msg = "sentence-transformers is not installed. Install with: pip install sentence-transformers"
-        app.logger.error(error_msg)
-        raise RuntimeError(error_msg)
+        raise RuntimeError("sentence-transformers is not installed.")
     kwargs: Dict[str, Any] = {"device": device}
     try:
         sig = inspect.signature(SentenceTransformer.__init__)
         if "model_kwargs" in sig.parameters:
             kwargs["model_kwargs"] = {"torch_dtype": torch.float32}
     except Exception:
-        # Fallback for older sentence-transformers versions
         pass
     return SentenceTransformer(model_name, **kwargs)  # type: ignore[call-arg]
 
 def create_embedding_model():
-    """Create embedding model aligned with RAG v2 defaults (Nemotron or BGE-base, 768d)."""
+    """Create embedding model aligned with RAG defaults (NVIDIA Nemotron or BGE-base, 768d)."""
     provider = os.getenv("EMBEDDING_PROVIDER", "nvidia").strip().lower()
     local_model = os.getenv("LOCAL_EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5")
     embedding_device = os.getenv("EMBEDDING_DEVICE", "cpu")
@@ -377,35 +380,29 @@ def create_embedding_model():
     nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3-embed-1b")
     nvidia_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
 
-    # Primary: NVIDIA Nemotron API (preferred for serverless & high performance)
-    if (provider == "nvidia" or SentenceTransformer is None) and nvidia_key and nvidia_key != "your-nvidia-api-key-here":
+    # Primary: NVIDIA Nemotron API (preferred)
+    if nvidia_key and nvidia_key != "your-nvidia-api-key-here":
         try:
             client = NvidiaEmbeddingClient(nvidia_key, nvidia_model, target_dim=nvidia_dim)
             return client, f"nvidia-nemotron-{nvidia_dim}d"
         except Exception as e:
-            app.logger.warning(f"⚠️  NVIDIA Nemotron init failed in RAG, trying fallbacks: {e}")
+            app.logger.warning(f"⚠️  NVIDIA Nemotron init failed in RAG: {e}")
 
     if provider == "local" and SentenceTransformer is not None:
         try:
             return create_sentence_transformer(local_model, device=embedding_device), "sentence-transformers-local"
         except Exception as e:
-            if os.getenv('FLASK_ENV') == 'production':
-                app.logger.warning(f"⚠️  Local embedding model failed, trying fallbacks: {e}")
-            else:
-                if DEBUG_MODE:
-                    app.logger.warning(f"⚠️  Local embedding model failed, trying fallbacks: {e}")
+            app.logger.warning(f"⚠️  Local embedding model failed: {e}")
 
     use_hf = os.getenv("USE_HF_EMBEDDINGS", "0").lower() in {"1", "true", "yes"}
     if use_hf:
         hf_token = os.getenv("HF_API_KEY")
         hf_model = os.getenv("HF_EMBEDDING_MODEL", local_model)
         if not hf_token:
-            error_msg = "HF_API_KEY is required when USE_HF_EMBEDDINGS=1"
-            app.logger.error(error_msg)
-            raise RuntimeError(error_msg)
+            raise RuntimeError("HF_API_KEY is required when USE_HF_EMBEDDINGS=1")
         return HFEmbeddingClient(hf_token, hf_model), "huggingface"
 
-    use_fastembed = os.getenv("USE_FASTEMBED", "1").lower() in {"1", "true", "yes"}
+    use_fastembed = os.getenv("USE_FASTEMBED", "0").lower() in {"1", "true", "yes"}
     if use_fastembed and TextEmbedding is not None:
         model_name = os.getenv("FASTEMBED_MODEL", "BAAI/bge-base-en-v1.5")
         cache_path = os.getenv("FASTEMBED_CACHE_PATH", "/tmp/fastembed_cache")
@@ -414,55 +411,35 @@ def create_embedding_model():
             os.environ["FASTEMBED_CACHE_PATH"] = cache_path
             return TextEmbedding(model_name), "fastembed"
         except Exception as e:
-            if os.getenv('FLASK_ENV') == 'production':
-                app.logger.warning(f"⚠️  Fastembed failed, falling back: {e}")
-            else:
-                app.logger.warning(f"⚠️  Fastembed failed, falling back: {e}")
+            app.logger.warning(f"⚠️  Fastembed failed: {e}")
 
-    # Fallback to NVIDIA if sentence-transformers is missing and key is present
+    # Fallback to local sentence-transformers only if installed
+    if SentenceTransformer is not None:
+        return create_sentence_transformer("BAAI/bge-base-en-v1.5", device=embedding_device), "sentence-transformers"
+
+    raise RuntimeError("NVIDIA_API_KEY is not set or empty in backend/.env. Please add your NVIDIA API key.")
+
+
+def create_mcq_embedding_model():
+    """Create MCQ embedding model.
+    Prioritizes NVIDIA API (768d Nemotron) without requiring local PyTorch/sentence-transformers.
+    """
+    provider = os.getenv("MCQ_EMBEDDING_PROVIDER", os.getenv("EMBEDDING_PROVIDER", "nvidia")).strip().lower()
+    local_model = os.getenv("MCQ_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+    embedding_device = os.getenv("MCQ_EMBEDDING_DEVICE", os.getenv("EMBEDDING_DEVICE", "cpu"))
+    nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
+    nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3-embed-1b")
+    nvidia_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
+
+    # Primary: NVIDIA Nemotron-3-Embed-1B
     if nvidia_key and nvidia_key != "your-nvidia-api-key-here":
         try:
             client = NvidiaEmbeddingClient(nvidia_key, nvidia_model, target_dim=nvidia_dim)
             return client, f"nvidia-nemotron-{nvidia_dim}d"
         except Exception as e:
-            app.logger.warning(f"⚠️  NVIDIA Nemotron secondary fallback failed: {e}")
+            app.logger.warning(f"⚠️  NVIDIA Nemotron MCQ init failed: {e}")
 
-    return create_sentence_transformer("BAAI/bge-base-en-v1.5", device=embedding_device), "sentence-transformers"
-
-
-def create_mcq_embedding_model():
-    """Create MCQ embedding model.
-
-    Provider priority:
-      1. nvidia  – Nemotron-3-Embed-1B via NVIDIA API (best quality)
-      2. hf      – HuggingFace Inference API
-      3. fastembed
-      4. local   – sentence-transformers on CPU (fallback)
-    """
-    provider = os.getenv("MCQ_EMBEDDING_PROVIDER", os.getenv("EMBEDDING_PROVIDER", "nvidia")).strip().lower()
-    local_model = os.getenv("MCQ_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
-    embedding_device = os.getenv("MCQ_EMBEDDING_DEVICE", os.getenv("EMBEDDING_DEVICE", "cpu"))
-
-    # --- NVIDIA Nemotron-3-Embed-1B (primary for PYQ) ---
-    if provider == "nvidia":
-        nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
-        nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3-embed-1b")
-        nvidia_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
-        if nvidia_key and nvidia_key != "your-nvidia-api-key-here":
-            try:
-                client = NvidiaEmbeddingClient(nvidia_key, nvidia_model, target_dim=nvidia_dim)
-                # Quick smoke test
-                test_vec = client.embed(["test"])
-                if test_vec and len(test_vec[0]) == nvidia_dim:
-                    return client, f"nvidia-nemotron-{nvidia_dim}d"
-                else:
-                    app.logger.warning(f"⚠️  NVIDIA embed smoke test returned dim {len(test_vec[0]) if test_vec else 'empty'}, expected {nvidia_dim}")
-            except Exception as e:
-                app.logger.warning(f"⚠️  NVIDIA Nemotron init failed, falling back to local: {e}")
-        else:
-            app.logger.warning("⚠️  MCQ_EMBEDDING_PROVIDER=nvidia but NVIDIA_API_KEY not set. Falling back to local.")
-
-    # --- HuggingFace Inference API ---
+    # HuggingFace Inference API
     use_hf = os.getenv("USE_HF_EMBEDDINGS", "0").lower() in {"1", "true", "yes"}
     if use_hf:
         hf_token = os.getenv("HF_API_KEY")
@@ -471,8 +448,8 @@ def create_mcq_embedding_model():
             raise RuntimeError("HF_API_KEY is required when USE_HF_EMBEDDINGS=1")
         return HFEmbeddingClient(hf_token, hf_model), "huggingface-mcq"
 
-    # --- FastEmbed ---
-    use_fastembed = os.getenv("USE_FASTEMBED_FOR_MCQ", os.getenv("USE_FASTEMBED", "1")).lower() in {"1", "true", "yes"}
+    # FastEmbed
+    use_fastembed = os.getenv("USE_FASTEMBED_FOR_MCQ", os.getenv("USE_FASTEMBED", "0")).lower() in {"1", "true", "yes"}
     if use_fastembed and TextEmbedding is not None:
         model_name = os.getenv("FASTEMBED_MCQ_MODEL", local_model)
         cache_path = os.getenv("FASTEMBED_CACHE_PATH", "/tmp/fastembed_cache")
@@ -481,16 +458,17 @@ def create_mcq_embedding_model():
             os.environ["FASTEMBED_CACHE_PATH"] = cache_path
             return TextEmbedding(model_name), "fastembed-mcq"
         except Exception as e:
-            app.logger.warning(f"⚠️  Fastembed MCQ model failed, falling back: {e}")
+            app.logger.warning(f"⚠️  Fastembed MCQ model failed: {e}")
 
-    # --- Local sentence-transformers (final fallback) ---
-    fallback_model = "BAAI/bge-base-en-v1.5"
-    try:
-        return create_sentence_transformer(fallback_model, device=embedding_device), "sentence-transformers-local-mcq"
-    except Exception as e:
-        app.logger.warning(f"⚠️  Local MCQ embedding model failed: {e}")
+    # Fallback to local sentence-transformers only if installed
+    if SentenceTransformer is not None:
+        try:
+            return create_sentence_transformer("BAAI/bge-base-en-v1.5", device=embedding_device), "sentence-transformers-local-mcq"
+        except Exception as e:
+            app.logger.warning(f"⚠️  Local MCQ embedding model failed: {e}")
+        return create_sentence_transformer("BAAI/bge-small-en-v1.5", device=embedding_device), "sentence-transformers-mcq"
 
-    return create_sentence_transformer("BAAI/bge-small-en-v1.5", device=embedding_device), "sentence-transformers-mcq"
+    raise RuntimeError("NVIDIA_API_KEY is not set or empty in backend/.env. Please add your NVIDIA API key.")
 
 
 class HFEmbeddingClient:
@@ -4260,8 +4238,8 @@ def get_available_pyq_papers():
             {
                 'category': 'SSC_EXAMS',
                 'exam_id': 'SSC_CGL',
-                'total_questions': 10,
-                'years': [{'year_id': '2023', 'label': '2023', 'question_count': 10}]
+                'total_questions': 12,
+                'years': [{'year_id': '2023', 'label': '2023', 'question_count': 12}]
             },
             {
                 'category': 'RAILWAY_EXAMS',
@@ -4537,6 +4515,10 @@ def get_paper_questions():
                 'exam_name': q.get('exam_name') or exam_id,
                 'year': q.get('exam_year') or year,
                 'term': q.get('exam_term', ''),
+                'exam_date': q.get('exam_date', ''),
+                'shift': q.get('shift', ''),
+                'shift_timing': q.get('shift_timing', ''),
+                'paper_name': q.get('paper_name', ''),
                 'subject': q.get('subject', ''),
                 'topic': q.get('topic', ''),
                 'subtopic': q.get('subtopic', ''),

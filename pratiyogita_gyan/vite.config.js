@@ -57,7 +57,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: {
             'vendor-react': ['react', 'react-dom'],
-            'vendor-firebase': ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+            'vendor-firebase': ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/analytics'],
             'vendor-ui': ['framer-motion', 'lucide-react'],
             'vendor-mui': ['@mui/material', '@emotion/react', '@emotion/styled']
           }
@@ -66,7 +66,7 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 1000
     },
     optimizeDeps: {
-      include: ['react', 'react-dom', 'firebase/app', 'firebase/auth', 'firebase/firestore']
+      include: ['react', 'react-dom', 'firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/analytics']
     }
   }
 })
