@@ -377,7 +377,7 @@ def create_embedding_model():
     local_model = os.getenv("LOCAL_EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5")
     embedding_device = os.getenv("EMBEDDING_DEVICE", "cpu")
     nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
-    nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3-embed-1b")
+    nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3.5-embed-1b")
     nvidia_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
 
     # Primary: NVIDIA Nemotron API (preferred)
@@ -428,7 +428,7 @@ def create_mcq_embedding_model():
     local_model = os.getenv("MCQ_EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
     embedding_device = os.getenv("MCQ_EMBEDDING_DEVICE", os.getenv("EMBEDDING_DEVICE", "cpu"))
     nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
-    nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3-embed-1b")
+    nvidia_model = os.getenv("NVIDIA_EMBED_MODEL", "nvidia/nemotron-3.5-embed-1b")
     nvidia_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
 
     # Primary: NVIDIA Nemotron-3-Embed-1B
@@ -566,9 +566,15 @@ class NvidiaEmbeddingClient:
     """
 
     API_URL = "https://integrate.api.nvidia.com/v1/embeddings"
-    MAX_RETRIES = 3
+    MAX_RETRIES = 4
+    NVIDIA_FALLBACK_MODELS = [
+        "nvidia/nemotron-3.5-embed-1b",
+        "nvidia/llama-3.2-nv-embedqa-1b-v2",
+        "nvidia/llama-3.2-nemoretriever-300m-embed-v2",
+        "baai/bge-m3"
+    ]
 
-    def __init__(self, api_key: str, model: str = "nvidia/nemotron-3-embed-1b",
+    def __init__(self, api_key: str, model: str = "nvidia/nemotron-3.5-embed-1b",
                  target_dim: int = 768):
         self.api_key = api_key
         self.model = model
@@ -609,9 +615,10 @@ class NvidiaEmbeddingClient:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+        current_model = self.model
         payload = {
             "input": texts,
-            "model": self.model,
+            "model": current_model,
             "input_type": input_type,
         }
 
@@ -642,6 +649,20 @@ class NvidiaEmbeddingClient:
                     wait = 2.0 * (attempt + 1)
                     app.logger.warning(f"⚠️  NVIDIA API rate limited (429). Retrying in {wait}s...")
                     time.sleep(wait)
+                elif e.response.status_code in (404, 410):
+                    # Model retired or unavailable – try fallback model
+                    candidate_pool = [m for m in self.NVIDIA_FALLBACK_MODELS if m != payload["model"]]
+                    if candidate_pool:
+                        next_model = candidate_pool[0]
+                        app.logger.warning(
+                            f"⚠️  NVIDIA model '{payload['model']}' returned {e.response.status_code}. "
+                            f"Retrying with fallback '{next_model}'..."
+                        )
+                        self.model = next_model
+                        payload["model"] = next_model
+                        continue
+                    else:
+                        raise
                 elif e.response.status_code >= 500:
                     time.sleep(1.0 * (attempt + 1))
                 else:
@@ -1597,9 +1618,9 @@ def generate_with_model_routing(query: str, context: str, answer_profile: dict, 
     # 2) Fallback: Groq
     groq_client = search_components.get('client')
     if groq_client:
-        primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-120b'))
+        primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
         candidate_models = [primary_model] + [
-            m for m in ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b']
+            m for m in ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
             if m != primary_model
         ]
         last_error = None
@@ -1718,27 +1739,31 @@ def initialize_search_system():
                         _log(f"⚠️  Failed to connect to MCQ index '{name}': {e}")
                 
                 primary_mcq_index = mcq_indexes.get('pyq1') or (list(mcq_indexes.values())[0] if mcq_indexes else None)
-                mcq_model, mcq_backend = create_mcq_embedding_model()
-                
-                # Verify MCQ model dimension by encoding a test query
-                test_embedding = encode_query(mcq_model, "test")
-                mcq_actual_dim = len(test_embedding)
-                mcq_expected_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
-
-                _log(f"✅ MCQ embedding backend: {mcq_backend}")
-                _log(f"✅ MCQ embedding dimension: {mcq_actual_dim} (expected: {mcq_expected_dim})")
-                _log(f"✅ Connected to {len(mcq_indexes)} MCQ indexes: {list(mcq_indexes.keys())}")
-                if mcq_actual_dim != mcq_expected_dim:
-                    msg = f"⚠️  MCQ dimension mismatch! Got {mcq_actual_dim}, expected {mcq_expected_dim}. Pinecone queries may fail."
-                    if is_production:
-                        app.logger.warning(msg)
-                    else:
-                        print(msg)
-                
                 search_components['mcq_index'] = primary_mcq_index
                 search_components['mcq_indexes'] = mcq_indexes
-                search_components['mcq_model'] = mcq_model
-                search_components['mcq_backend'] = mcq_backend
+
+                try:
+                    mcq_model, mcq_backend = create_mcq_embedding_model()
+                    # Verify MCQ model dimension by encoding a test query
+                    test_embedding = encode_query(mcq_model, "test")
+                    mcq_actual_dim = len(test_embedding)
+                    mcq_expected_dim = int(os.getenv("NVIDIA_EMBED_DIMENSION", "768"))
+
+                    _log(f"✅ MCQ embedding backend: {mcq_backend}")
+                    _log(f"✅ MCQ embedding dimension: {mcq_actual_dim} (expected: {mcq_expected_dim})")
+                    if mcq_actual_dim != mcq_expected_dim:
+                        msg = f"⚠️  MCQ dimension mismatch! Got {mcq_actual_dim}, expected {mcq_expected_dim}. Pinecone queries may fail."
+                        if is_production:
+                            app.logger.warning(msg)
+                        else:
+                            print(msg)
+
+                    search_components['mcq_model'] = mcq_model
+                    search_components['mcq_backend'] = mcq_backend
+                except Exception as model_err:
+                    _log(f"⚠️  MCQ embedding model initialization warning: {model_err}")
+
+                _log(f"✅ Connected to {len(mcq_indexes)} MCQ indexes: {list(mcq_indexes.keys())}")
                 
                 if is_production:
                     app.logger.info("✅ Pinecone components initialized")
@@ -1773,7 +1798,7 @@ def initialize_search_system():
             try:
                 client = Groq(api_key=groq_api_key)
                 search_components['client'] = client
-                search_components['groq_model'] = os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-120b')
+                search_components['groq_model'] = os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile')
                 
                 if is_production:
                     app.logger.info("✅ Groq client initialized")
@@ -2212,9 +2237,9 @@ def search():
 
             if groq_client:
                 try:
-                    primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-120b'))
+                    primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
                     candidate_models = [primary_model] + [
-                        m for m in ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']
+                        m for m in ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
                         if m != primary_model
                     ]
                     for m in candidate_models:
@@ -4564,7 +4589,7 @@ def get_ai_quick_topics():
         return jsonify({"status": "success", "topics": fallback_topics}), 200
 
     try:
-        model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-120b'))
+        model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
         prompt = (
             "Generate exactly 8 distinct, diverse, and high-yield question practice topic prompts "
             "for Indian competitive examinations (UPSC, CDS, NDA, SSC CGL, State PSC, CAPF, Railway).\n"
@@ -4723,9 +4748,9 @@ def generate_pyq_explanation():
         # 2) Fallback: Groq
         groq_client = search_components.get('client')
         if groq_client:
-            primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-120b'))
+            primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
             candidate_models = [primary_model] + [
-                m for m in ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']
+                m for m in ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
                 if m != primary_model
             ]
             for model_candidate in candidate_models:
