@@ -10,7 +10,6 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import ExamCalendar from "../components/ExamCalendar/ExamCalendar";
 import Box from "@mui/material/Box";
 import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
@@ -3215,11 +3214,6 @@ function CheckEligibilityPage() {
                         </div>
                     )}
 
-                    </div>
-
-                    {/* ── Right Column: Calendar + Notices ── */}
-                    <div className="w-full lg:w-[280px] xl:w-[290px] 2xl:w-[310px] shrink-0 flex flex-col gap-1 sm:gap-1.5 lg:sticky lg:top-[60px] z-10 self-start">
-                        <ExamCalendar />
                     </div>
                 </div>
             </div>
