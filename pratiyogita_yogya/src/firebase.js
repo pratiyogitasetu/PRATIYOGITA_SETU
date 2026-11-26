@@ -4,13 +4,13 @@ import { getFirestore } from "firebase/firestore";
 
 // Your web app's Firebase configuration
 const firebaseConfig = {
-  apiKey: "AIzaSyAr58e4xF48oqB_CxQ9GZDqgIEVGN_17d0",
-  authDomain: "pratiyogita-gyan.firebaseapp.com",
-  projectId: "pratiyogita-gyan",
-  storageBucket: "pratiyogita-gyan.firebasestorage.app",
-  messagingSenderId: "593475930652",
-  appId: "1:593475930652:web:89ebb82f08fd45e2b0add9",
-  measurementId: "G-6S0RS484JY"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "AIzaSyCmsjQj0rGHp6kPCfimBCcRkynChhY7apw",
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "pratiyogita-yogya.firebaseapp.com",
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "pratiyogita-yogya",
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "pratiyogita-yogya.firebasestorage.app",
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "1055617472744",
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:1055617472744:web:ca1db5bc62e4ed7888115d",
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || "G-4X5QQ686VH"
 };
 
 // Initialize Firebase
