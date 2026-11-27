@@ -264,3 +264,4 @@ backend/.env*
 service-account.json
 .vercel
 .env*.local
+.env*

@@ -1618,9 +1618,9 @@ def generate_with_model_routing(query: str, context: str, answer_profile: dict, 
     # 2) Fallback: Groq
     groq_client = search_components.get('client')
     if groq_client:
-        primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
+        primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-20b'))
         candidate_models = [primary_model] + [
-            m for m in ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
+            m for m in ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile']
             if m != primary_model
         ]
         last_error = None
@@ -1798,7 +1798,7 @@ def initialize_search_system():
             try:
                 client = Groq(api_key=groq_api_key)
                 search_components['client'] = client
-                search_components['groq_model'] = os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile')
+                search_components['groq_model'] = os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-20b')
                 
                 if is_production:
                     app.logger.info("✅ Groq client initialized")
@@ -2237,9 +2237,9 @@ def search():
 
             if groq_client:
                 try:
-                    primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
+                    primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-20b'))
                     candidate_models = [primary_model] + [
-                        m for m in ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
+                        m for m in ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile']
                         if m != primary_model
                     ]
                     for m in candidate_models:
@@ -4589,7 +4589,7 @@ def get_ai_quick_topics():
         return jsonify({"status": "success", "topics": fallback_topics}), 200
 
     try:
-        model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
+        model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-20b'))
         prompt = (
             "Generate exactly 8 distinct, diverse, and high-yield question practice topic prompts "
             "for Indian competitive examinations (UPSC, CDS, NDA, SSC CGL, State PSC, CAPF, Railway).\n"
@@ -4748,9 +4748,9 @@ def generate_pyq_explanation():
         # 2) Fallback: Groq
         groq_client = search_components.get('client')
         if groq_client:
-            primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'llama-3.3-70b-versatile'))
+            primary_model = search_components.get('groq_model', os.getenv('GROQ_MODEL_NAME', 'openai/gpt-oss-20b'))
             candidate_models = [primary_model] + [
-                m for m in ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
+                m for m in ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile']
                 if m != primary_model
             ]
             for model_candidate in candidate_models:
